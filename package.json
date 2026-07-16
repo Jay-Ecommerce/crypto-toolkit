@@ -1,0 +1,27 @@
+{
+  "name": "crypto-toolkit",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Free crypto trading calculators and guides (position sizing, DCA simulation, tax estimate) — Cloudflare Worker site.",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "build": "tsc --noEmit",
+    "deploy": "wrangler deploy",
+    "lint": "eslint src --ext .ts"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "hono": "^4.6.14"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20241224.0",
+    "@typescript-eslint/eslint-plugin": "^8.19.0",
+    "@typescript-eslint/parser": "^8.19.0",
+    "eslint": "^8.57.1",
+    "typescript": "^5.7.2",
+    "wrangler": "^3.99.0"
+  }
+}

@@ -1,0 +1,11 @@
+name = "crypto-toolkit"
+main = "src/index.ts"
+compatibility_date = "2024-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+# Free tier: 100,000 requests/day, no credit card required for workers.dev subdomain.
+[observability]
+enabled = true
+
+[env.staging]
+name = "crypto-toolkit-staging"
