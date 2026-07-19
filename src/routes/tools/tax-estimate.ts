@@ -6,28 +6,34 @@ export const taxEstimateRoute = new Hono();
 taxEstimateRoute.get("/tools/steuer-schaetzer", (c) => {
   const body = `
 <h1>Krypto-Steuer-Schätzer (Deutschland)</h1>
-<p>Grobe Ersteinschätzung nach der aktuellen Faustregel für private Veräußerungsgeschäfte (§23 EStG): Haltefrist über 1 Jahr = i.d.R. steuerfrei; darunter zählt der Gewinn zu den "sonstigen Einkünften" und ist steuerfrei, solange die Summe aller solcher Gewinne im Jahr unter der Freigrenze von 1.000&nbsp;€ bleibt (wird die Grenze überschritten, ist der <em>gesamte</em> Betrag steuerpflichtig, nicht nur der übersteigende Teil).</p>
+<p class="lede">Grobe Ersteinschätzung nach der aktuellen Faustregel für private Veräußerungsgeschäfte (§23 EStG): Haltefrist über 1 Jahr = i.d.R. steuerfrei; darunter zählt der Gewinn zu den "sonstigen Einkünften" und ist steuerfrei, solange die Summe aller solcher Gewinne im Jahr unter der Freigrenze von 1.000&nbsp;€ bleibt (wird die Grenze überschritten, ist der <em>gesamte</em> Betrag steuerpflichtig, nicht nur der übersteigende Teil).</p>
 
-<form id="tax-form">
-  <label for="buy-date">Kaufdatum</label>
-  <input type="date" id="buy-date" required />
+<div class="tool-grid">
+  <div class="panel">
+    <form id="tax-form">
+      <label for="buy-date">Kaufdatum</label>
+      <input type="date" id="buy-date" required />
 
-  <label for="sell-date">Verkaufsdatum</label>
-  <input type="date" id="sell-date" required />
+      <label for="sell-date">Verkaufsdatum</label>
+      <input type="date" id="sell-date" required />
 
-  <label for="buy-price">Kaufpreis (EUR, gesamt)</label>
-  <input type="number" id="buy-price" step="any" min="0" value="1000" required />
+      <label for="buy-price">Kaufpreis (EUR, gesamt)</label>
+      <input type="number" id="buy-price" step="any" min="0" value="1000" required />
 
-  <label for="sell-price">Verkaufspreis (EUR, gesamt)</label>
-  <input type="number" id="sell-price" step="any" min="0" value="1500" required />
+      <label for="sell-price">Verkaufspreis (EUR, gesamt)</label>
+      <input type="number" id="sell-price" step="any" min="0" value="1500" required />
 
-  <label for="other-gains">Sonstige Gewinne aus privaten Veräußerungsgeschäften dieses Jahr (EUR, ohne diesen Trade)</label>
-  <input type="number" id="other-gains" step="any" min="0" value="0" required />
+      <label for="other-gains">Sonstige Gewinne priv. Veräußerungsgeschäfte dieses Jahr (EUR, ohne diesen Trade)</label>
+      <input type="number" id="other-gains" step="any" min="0" value="0" required />
 
-  <button type="submit">Schätzen</button>
-</form>
+      <button type="submit">Schätzen</button>
+    </form>
+  </div>
 
-<div class="result" id="result" hidden></div>
+  <div class="result-panel empty" id="result-wrap">
+    <span>Fülle das Formular aus, um dein Ergebnis zu sehen.</span>
+  </div>
+</div>
 
 <p class="disclaimer"><strong>Keine Steuerberatung.</strong> Dies ist eine vereinfachte Faustregel-Rechnung ohne Berücksichtigung von Sonderfällen (z.B. Staking/Lending-Auswirkung auf die Haltefrist, FIFO/Verbrauchsreihenfolge bei mehreren Käufen, Verlustverrechnung). Für eine verbindliche Einschätzung immer einen Steuerberater konsultieren.</p>
 
@@ -39,35 +45,44 @@ document.getElementById('tax-form').addEventListener('submit', function (e) {
   var buyPrice = parseFloat(document.getElementById('buy-price').value);
   var sellPrice = parseFloat(document.getElementById('sell-price').value);
   var otherGains = parseFloat(document.getElementById('other-gains').value) || 0;
-  var result = document.getElementById('result');
+  var resultWrap = document.getElementById('result-wrap');
+
+  function stat(label, value, extraClass) {
+    return '<div class="stat' + (extraClass ? ' ' + extraClass : '') + '"><div class="label">' + label + '</div><div class="value">' + value + '</div></div>';
+  }
 
   if (isNaN(buyDate.getTime()) || isNaN(sellDate.getTime()) || sellDate < buyDate) {
-    result.hidden = false;
-    result.innerHTML = '<strong>Bitte gültige Daten angeben.</strong> Verkaufsdatum muss nach dem Kaufdatum liegen.';
+    resultWrap.className = 'result-panel';
+    resultWrap.innerHTML = '<div class="result-note error">Bitte gültige Daten angeben. Verkaufsdatum muss nach dem Kaufdatum liegen.</div>';
     return;
   }
 
   var holdingDays = Math.round((sellDate - buyDate) / (1000 * 60 * 60 * 24));
   var gain = sellPrice - buyPrice;
-  result.hidden = false;
+  resultWrap.className = 'result-panel';
 
   if (holdingDays > 365) {
-    result.innerHTML =
-      '<p><strong>Haltefrist:</strong> ' + holdingDays + ' Tage (über 1 Jahr)</p>' +
-      '<p>Nach der Faustregel wäre dieser Gewinn <strong>steuerfrei</strong>, unabhängig von der Höhe.</p>';
+    resultWrap.innerHTML =
+      '<div class="stat-grid">' +
+      stat('Haltefrist', holdingDays + ' Tage') +
+      stat('Ergebnis', 'Steuerfrei', 'highlight profit') +
+      '</div><div class="result-note">Über 1 Jahr gehalten — nach der Faustregel wäre dieser Gewinn steuerfrei, unabhängig von der Höhe.</div>';
     return;
   }
 
   var totalGains = otherGains + Math.max(gain, 0);
   var overFreigrenze = totalGains > 1000;
 
-  result.innerHTML =
-    '<p><strong>Haltefrist:</strong> ' + holdingDays + ' Tage (unter 1 Jahr)</p>' +
-    '<p><strong>Gewinn dieser Trade:</strong> ' + gain.toFixed(2) + ' EUR</p>' +
-    '<p><strong>Summe private Veräußerungsgewinne dieses Jahr (inkl. diesem Trade):</strong> ' + totalGains.toFixed(2) + ' EUR</p>' +
+  resultWrap.innerHTML =
+    '<div class="stat-grid">' +
+    stat('Haltefrist', holdingDays + ' Tage') +
+    stat('Gewinn (dieser Trade)', gain.toFixed(2) + ' EUR', gain >= 0 ? 'profit' : 'loss') +
+    stat('Gewinne gesamt (Jahr)', totalGains.toFixed(2) + ' EUR') +
+    stat('Einschätzung', overFreigrenze ? 'Steuerpflichtig' : 'Steuerfrei', overFreigrenze ? 'loss' : 'highlight profit') +
+    '</div>' +
     (overFreigrenze
-      ? '<p><strong>Freigrenze von 1.000 EUR überschritten</strong> — der gesamte Betrag wäre nach der Faustregel potenziell steuerpflichtig (zu deinem persönlichen Einkommensteuersatz).</p>'
-      : '<p>Unter der 1.000-EUR-Freigrenze — nach der Faustregel voraussichtlich steuerfrei.</p>');
+      ? '<div class="result-note warn">Freigrenze von 1.000 EUR überschritten — der gesamte Betrag wäre nach der Faustregel potenziell steuerpflichtig (zu deinem persönlichen Einkommensteuersatz).</div>'
+      : '<div class="result-note">Unter der 1.000-EUR-Freigrenze — nach der Faustregel voraussichtlich steuerfrei.</div>');
 });
 </script>
 `;

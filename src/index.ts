@@ -3,6 +3,7 @@ import { homeRoute } from "./routes/home.js";
 import { positionSizeRoute } from "./routes/tools/position-size.js";
 import { dcaSimulatorRoute } from "./routes/tools/dca-simulator.js";
 import { taxEstimateRoute } from "./routes/tools/tax-estimate.js";
+import { riskRewardRoute } from "./routes/tools/risk-reward.js";
 import { guidesRoute } from "./routes/guides.js";
 import { SITE_URL } from "./lib/layout.js";
 
@@ -12,6 +13,7 @@ app.route("/", homeRoute);
 app.route("/", positionSizeRoute);
 app.route("/", dcaSimulatorRoute);
 app.route("/", taxEstimateRoute);
+app.route("/", riskRewardRoute);
 app.route("/", guidesRoute);
 
 app.get("/robots.txt", (c) =>
@@ -24,6 +26,7 @@ app.get("/sitemap.xml", (c) => {
     "/tools/position-size-rechner",
     "/tools/dca-simulator",
     "/tools/steuer-schaetzer",
+    "/tools/risk-reward-rechner",
     "/guides",
     "/guides/position-sizing-1-prozent-regel",
     "/guides/dca-funktioniert-es-wirklich",
