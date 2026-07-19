@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { homeRoute } from "./routes/home.js";
 import { positionSizeRoute } from "./routes/tools/position-size.js";
-import { dcaSimulatorRoute } from "./routes/tools/dca-simulator.js";
+import { dcaSimulatorRoute, warmNextMissingCoin } from "./routes/tools/dca-simulator.js";
 import { taxEstimateRoute } from "./routes/tools/tax-estimate.js";
 import { riskRewardRoute } from "./routes/tools/risk-reward.js";
 import { guidesRoute } from "./routes/guides.js";
@@ -37,4 +37,15 @@ app.get("/sitemap.xml", (c) => {
   });
 });
 
-export default app;
+export default {
+  fetch: app.fetch,
+  // Every 3 minutes (see [triggers] in wrangler.toml), warms one coin's DCA
+  // price cache — cycling through all 20 refreshes each one roughly once an
+  // hour, matching the cache's own 1h TTL. One coin per tick deliberately:
+  // an earlier version tried to warm all 20 in a single invocation and
+  // Cloudflare killed the waitUntil() task partway through for running too
+  // long — see the comment on warmNextMissingCoin.
+  scheduled: async (_event: ScheduledController, _env: unknown, ctx: ExecutionContext) => {
+    ctx.waitUntil(warmNextMissingCoin());
+  },
+};

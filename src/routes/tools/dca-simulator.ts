@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { renderPage } from "../../lib/layout.js";
+import { renderPage, SITE_URL } from "../../lib/layout.js";
 import { renderAffiliateCta } from "../../lib/affiliates.js";
 
 export const dcaSimulatorRoute = new Hono();
@@ -57,33 +57,110 @@ const COIN_LABELS: Record<string, string> = {
 
 // Server-side proxy so the browser never talks to CoinGecko directly (avoids
 // CORS issues and lets us cache/rate-limit if traffic grows).
+// Always fetches/caches the full ~365-day series per coin, regardless of
+// what date range the visitor picked — cache key is coin-only so it's a
+// single shared cache entry per coin instead of fragmenting across every
+// possible months-value a visitor might choose. The frontend slices the
+// range it needs client-side (see /tools/dca-simulator below). This also
+// means warmDcaCache() only has to pre-fetch 20 things, not 20 x 12.
+function dcaCacheKey(coin: string): Request {
+  return new Request(`${SITE_URL}/api/dca-data?coin=${coin}`);
+}
+
 dcaSimulatorRoute.get("/api/dca-data", async (c) => {
   const coin = c.req.query("coin") ?? "bitcoin";
-  const days = c.req.query("days") ?? "365";
   const geckoId = COINGECKO_IDS[coin];
   if (!geckoId) {
     return c.json({ error: "unknown coin" }, 400);
   }
 
-  const upstream = await fetch(
-    `https://api.coingecko.com/api/v3/coins/${geckoId}/market_chart?vs_currency=usd&days=${encodeURIComponent(days)}&interval=daily`,
-    {
-      headers: {
-        accept: "application/json",
-        "user-agent": "crypto-toolkit.jay-trading.workers.dev (contact: jonashaemmerle0504@gmail.com)",
-      },
-    },
-  );
+  const cache = caches.default;
+  const cacheKey = dcaCacheKey(coin);
+  const cached = await cache.match(cacheKey);
+  if (cached) return cached;
 
-  if (!upstream.ok) {
-    return c.json({ error: "upstream fetch failed" }, 502);
+  // Tried Binance's public klines API as a faster, unthrottled alternative
+  // (checked live 2026-07-19) — dead end: Binance's CloudFront hard-blocks
+  // Cloudflare Workers' shared egress IPs with a 403 on every request, not
+  // just under load, confirmed via `wrangler tail`. CoinGecko it is; the
+  // cache above plus the hourly warm-up cron (see warmDcaCache) are what
+  // actually make this reliable — a handful of retries alone weren't enough,
+  // CoinGecko's throttling of the shared Workers IP pool outlasted them.
+  const prices = await fetchCoinGeckoPrices(geckoId);
+
+  if (!prices) {
+    return c.json({ error: "upstream_fetch_failed" }, 502);
   }
 
-  const data = (await upstream.json()) as { prices?: [number, number][] };
-  return c.json({ prices: data.prices ?? [] }, 200, {
+  const response = c.json({ prices }, 200, {
     "Cache-Control": "public, max-age=3600",
   });
+  c.executionCtx.waitUntil(cache.put(cacheKey, response.clone()));
+  return response;
 });
+
+// Warms exactly one still-missing coin per call, synchronously — a real fix
+// for a real bug: the first version of this tried to warm all 20 coins in
+// one go via ctx.waitUntil(), and Cloudflare killed it partway through
+// ("waitUntil() tasks did not complete within the allowed time after
+// invocation end and have been cancelled", confirmed via `wrangler tail`).
+// One coin per invocation comfortably fits any such budget. Call this
+// repeatedly (or just wait for the cron) to fill the cache; it no-ops once
+// everything's warm.
+dcaSimulatorRoute.get("/api/dca-data/warm-cache", async (c) => {
+  const result = await warmNextMissingCoin();
+  return c.json(result);
+});
+
+async function fetchCoinGeckoPrices(geckoId: string): Promise<[number, number][] | null> {
+  const url = `https://api.coingecko.com/api/v3/coins/${geckoId}/market_chart?vs_currency=usd&days=365&interval=daily`;
+  const opts = {
+    headers: {
+      accept: "application/json",
+      "user-agent": "crypto-toolkit.jay-trading.workers.dev (contact: jonashaemmerle0504@gmail.com)",
+    },
+  };
+  const backoffsMs = [400, 1200, 2500];
+  try {
+    for (let attempt = 0; attempt <= backoffsMs.length; attempt++) {
+      const res = await fetch(url, opts);
+      if (res.ok) {
+        const data = (await res.json()) as { prices?: [number, number][] };
+        return data.prices ?? [];
+      }
+      if (res.status !== 429 || attempt === backoffsMs.length) return null;
+      await new Promise((resolve) => setTimeout(resolve, backoffsMs[attempt]));
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+// Finds the first coin without a warm cache entry and fetches just that one.
+// Used by both the manual endpoint above and the cron below — keeping each
+// invocation to a single upstream call is what actually stays inside
+// Cloudflare's execution budget (see the comment on the route above).
+export async function warmNextMissingCoin(): Promise<{ coin: string | null; ok: boolean; remaining: number }> {
+  const cache = caches.default;
+  const coins = Object.keys(COINGECKO_IDS);
+  const missing: string[] = [];
+  for (const coin of coins) {
+    if (!(await cache.match(dcaCacheKey(coin)))) missing.push(coin);
+  }
+  if (missing.length === 0) return { coin: null, ok: true, remaining: 0 };
+
+  const coin = missing[0];
+  const prices = await fetchCoinGeckoPrices(COINGECKO_IDS[coin]);
+  if (prices) {
+    const response = new Response(JSON.stringify({ prices }), {
+      status: 200,
+      headers: { "content-type": "application/json", "Cache-Control": "public, max-age=3600" },
+    });
+    await cache.put(dcaCacheKey(coin), response);
+  }
+  return { coin, ok: !!prices, remaining: missing.length - (prices ? 1 : 0) };
+}
 
 dcaSimulatorRoute.get("/tools/dca-simulator", (c) => {
   const options = Object.keys(COINGECKO_IDS)
@@ -154,14 +231,26 @@ dcaSimulatorRoute.get("/tools/dca-simulator", (c) => {
     resultWrap.innerHTML = '<span>Lade Kursdaten für ' + labels[coin] + '...</span>';
 
     try {
-      var days = Math.min(months * 30, 365);
-      var res = await fetch('/api/dca-data?coin=' + coin + '&days=' + days);
+      // Backend always returns the full ~365-day series for the coin (one
+      // shared cache entry per coin, pre-warmed hourly) — the requested
+      // date range is applied client-side by slicing, not sent upstream.
+      var url = '/api/dca-data?coin=' + coin;
+      var res = await fetch(url);
+      if (!res.ok) {
+        await new Promise(function (r) { setTimeout(r, 1200); });
+        res = await fetch(url);
+      }
       var json = await res.json();
-      var prices = json.prices || [];
-      if (!prices.length) {
-        resultWrap.innerHTML = '<div class="result-note error">Keine Kursdaten erhalten — bitte später erneut versuchen.</div>';
+      var fullPrices = json.prices || [];
+      if (!fullPrices.length) {
+        resultWrap.innerHTML = '<div class="result-note error">Kursdaten-Anbieter (CoinGecko) ist gerade überlastet/limitiert. <button type="button" class="expand-btn" id="retry-btn">Erneut versuchen</button></div>';
+        document.getElementById('retry-btn').addEventListener('click', function () {
+          document.getElementById('dca-form').dispatchEvent(new Event('submit', { cancelable: true }));
+        });
         return;
       }
+      var days = Math.min(months * 30, fullPrices.length);
+      var prices = fullPrices.slice(-days);
 
       var step = Math.max(Math.floor(prices.length / months), 1);
       var totalInvested = 0;

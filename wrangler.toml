@@ -7,5 +7,13 @@ compatibility_flags = ["nodejs_compat"]
 [observability]
 enabled = true
 
+# Warms one DCA-simulator coin's price cache every 3 minutes (see
+# warmNextMissingCoin in src/routes/tools/dca-simulator.ts), cycling through
+# all 20 roughly once an hour to match the cache's own TTL. One-per-tick is
+# deliberate — a single scheduled invocation warming all 20 coins hit
+# Cloudflare's waitUntil() time budget and got killed partway through.
+[triggers]
+crons = ["*/3 * * * *"]
+
 [env.staging]
 name = "crypto-toolkit-staging"

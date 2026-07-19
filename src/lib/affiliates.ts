@@ -1,14 +1,13 @@
 /**
- * Central place for affiliate/referral links. Replace the placeholder URLs once
- * Jonas has signed up for each exchange's affiliate program — everything else
- * in the site reads from here, so this is the only file that needs editing.
+ * Central place for affiliate/referral links. Bitget-only by design — Jonas
+ * trades on Bitget himself and wants the recommendation to be genuine, not a
+ * generic "pick an exchange" list. Replace the placeholder URL once Jonas
+ * has his referral link (either the plain "Refer a friend" link already in
+ * his existing Bitget account, or the better-rate Affiliate Program at
+ * bitget.com/affiliates once he qualifies with 100+ social followers) —
+ * everything else in the site reads from here.
  */
 export const AFFILIATES = {
-  bybit: {
-    name: "Bybit",
-    url: "https://www.bybit.com/",
-    note: "Referral-Link noch nicht eingerichtet",
-  },
   bitget: {
     name: "Bitget",
     url: "https://www.bitget.com/",
